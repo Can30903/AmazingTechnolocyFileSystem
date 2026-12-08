@@ -1,0 +1,52 @@
+================================================================================
+ATFS (Amazing Technology File System) - Dual Licensing Information
+Copyright (c) 2026 Can Zone Studios
+================================================================================
+
+This software and all associated documentation files, source code, header files,
+and build scripts (collectively, the "Software") are provided under a dual
+license model. You may choose to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software under the terms of EITHER of the
+following two licenses:
+
+  1. The MIT License
+     Full text available in: LICENSE-MIT.txt
+     SPDX Identifier: MIT
+
+  2. The GNU General Public License, version 2.0 (GPL-2.0-only)
+     Full text available in: LICENSE-GPL2.txt
+     SPDX Identifier: GPL-2.0-only
+
+--------------------------------------------------------------------------------
+HOW TO CHOOSE A LICENSE
+--------------------------------------------------------------------------------
+* If you are integrating the Software into a GPLv2-licensed operating system
+  kernel, driver, or other GPLv2-compatible open-source project, you may elect
+  to receive and redistribute the Software under the terms of the GNU General
+  Public License, version 2.0 (GPL-2.0-only).
+
+* If you are using the Software in a proprietary, commercial, educational, or
+  other open-source project with different licensing requirements, you may
+  elect to receive and redistribute the Software under the terms of the MIT
+  License.
+
+You are not required to comply with both licenses simultaneously; complying
+with the terms and conditions of either single license is sufficient.
+
+--------------------------------------------------------------------------------
+CONTRIBUTIONS
+--------------------------------------------------------------------------------
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the Software by you shall be dual-licensed under the terms of
+both the MIT License and the GNU General Public License, version 2.0, without
+any additional terms or conditions.
+
+--------------------------------------------------------------------------------
+SPDX FILE HEADERS
+--------------------------------------------------------------------------------
+Individual source files in this repository carry the following SPDX license
+identifier in their header comments to denote this dual-licensing arrangement:
+
+    SPDX-License-Identifier: MIT OR GPL-2.0-only
+
+================================================================================
