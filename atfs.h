@@ -8,6 +8,8 @@
 
 #define ATFS_MAGIC        0x53465441u
 #define ATFS_VERSION      1u
+#define ATFS_VERSION_MIN  1u
+#define ATFS_VERSION_MAX  1u
 #define ATFS_BLOCK_SIZE   4096u
 #define ATFS_MAX_NAME     64
 #define ATFS_MAX_FILES    1024

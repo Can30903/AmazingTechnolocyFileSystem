@@ -1,52 +1,57 @@
 // SPDX-License-Identifier: MIT OR GPL-2.0-only
 // Copyright (c) 2026 Can Zone Studios
-#ifndef _WIN32
-  #define _FILE_OFFSET_BITS 64
-  #define _POSIX_C_SOURCE 200809L
-#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
 #include <time.h>
 #include "atfs.h"
+#include "atfs_disk.h"
 #include "atfs_shell.h"
-
-#ifdef _WIN32
-  #define SEEK64 _fseeki64
-  #define TELL64 _ftelli64
-#else
-  #define SEEK64 fseeko
-  #define TELL64 ftello
-#endif
 
 #define DISK_FILE "virtual_disk.img"
 #define MAX_OPS   64
 
-static int host_read(void *ctx, uint64_t lba, void *buf) {
-    FILE *f = ctx;
-    if (SEEK64(f, (long long)(lba * ATFS_BLOCK_SIZE), SEEK_SET)) return -1;
-    return fread(buf, ATFS_BLOCK_SIZE, 1, f) == 1 ? 0 : -1;
+typedef struct {
+    FILE    *f;
+    uint64_t lba_count;
+    uint32_t lba_size;
+} file_hw_t;
+
+static int file_hw_read(void *ctx, uint64_t lba, uint32_t count, void *buf) {
+    file_hw_t *h = ctx;
+    if (!h || !h->f) return -1;
+    if (lba > h->lba_count || count > h->lba_count - lba) return -1;
+    uint64_t byte_off = lba * (uint64_t)h->lba_size;
+    size_t byte_len = (size_t)(count * h->lba_size);
+    if (fseek(h->f, (long)byte_off, SEEK_SET) != 0) return -1;
+    return fread(buf, 1, byte_len, h->f) == byte_len ? 0 : -1;
 }
-static int host_write(void *ctx, uint64_t lba, const void *buf) {
-    FILE *f = ctx;
-    if (SEEK64(f, (long long)(lba * ATFS_BLOCK_SIZE), SEEK_SET)) return -1;
-    if (fwrite(buf, ATFS_BLOCK_SIZE, 1, f) != 1) return -1;
-    return fflush(f) ? -1 : 0;
+
+static int file_hw_write(void *ctx, uint64_t lba, uint32_t count, const void *buf) {
+    file_hw_t *h = ctx;
+    if (!h || !h->f) return -1;
+    if (lba > h->lba_count || count > h->lba_count - lba) return -1;
+    uint64_t byte_off = lba * (uint64_t)h->lba_size;
+    size_t byte_len = (size_t)(count * h->lba_size);
+    if (fseek(h->f, (long)byte_off, SEEK_SET) != 0) return -1;
+    return fwrite(buf, 1, byte_len, h->f) == byte_len ? 0 : -1;
 }
+
+static int file_hw_flush(void *ctx) {
+    file_hw_t *h = ctx;
+    if (!h || !h->f) return -1;
+    return fflush(h->f) == 0 ? 0 : -1;
+}
+
 static uint64_t host_now(void) { return (uint64_t)time(NULL); }
 
 static void out_write(const char *s) { fputs(s, stdout); }
-static void out_clear(void) {
-#ifdef _WIN32
-    system("cls");
-#else
-    fputs("\x1b[2J\x1b[H", stdout);
-#endif
-}
+static void out_clear(void) { fputs("\n", stdout); }
 
-static atfs_t     fs;
-static atfs_shell sh;
+static atfs_t      fs;
+static atfs_disk_t disk;
+static atfs_shell  sh;
 
 static void run(const char *line) {
     char tmp[256];
@@ -83,10 +88,11 @@ static int make_parents(const char *path) {
 static int do_import(const char *pcfile, const char *apath) {
     FILE *in = fopen(pcfile, "rb");
     if (!in) { printf("Hata: PC dosyasi acilamadi: %s\n", pcfile); return 1; }
-    SEEK64(in, 0, SEEK_END);
-    long long sz = TELL64(in);
-    SEEK64(in, 0, SEEK_SET);
-    if (sz < 0 || (unsigned long long)sz > (unsigned long long)SIZE_MAX - 1) {
+    if (fseek(in, 0, SEEK_END) != 0) {
+        printf("Hata: dosya boyutu okunamadi: %s\n", pcfile); fclose(in); return 1;
+    }
+    long sz = ftell(in);
+    if (fseek(in, 0, SEEK_SET) != 0 || sz < 0 || (unsigned long)sz > (unsigned long)SIZE_MAX - 1) {
         printf("Hata: dosya boyutu okunamadi/cok buyuk: %s\n", pcfile); fclose(in); return 1;
     }
     uint64_t size = (uint64_t)sz;
@@ -148,6 +154,7 @@ static int do_export(const char *apath, const char *pcfile) {
     printf("[ATFS] disari aktarildi: %s -> %s (%" PRIu64 " bayt)\n", target, pcfile, size);
     return 0;
 }
+
 static void demo(atfs_dev *dev) {
     static const char *script[] = {
         "mkdir docs", "mkdir docs\\sub", "cd docs",
@@ -184,6 +191,7 @@ static void demo(atfs_dev *dev) {
     puts("\n--- remount (kalicilik testi) ---");
     run("echo kalici mi > kalici.txt");
     run("mkdir sistem");
+    (void)atfs_disk_flush(&disk);
     if (atfs_mount(&fs, dev)) { puts("remount HATASI"); return; }
     sh.cwd = ATFS_ROOT;
     run("dir"); run("type kalici.txt"); run("fsck");
@@ -191,6 +199,7 @@ static void demo(atfs_dev *dev) {
 
 static void usage(void) {
     puts("Kullanim: atfs_test [--format] [--size MB] [--demo] [--shell]\n"
+         "                    [--start-lba N] [--lba-count N]\n"
          "                    [--import <pc_dosyasi> <atfs_yolu>]...\n"
          "                    [--export <atfs_yolu> <pc_dosyasi>]...\n"
          "                    [--fsck | --fsck-fix]");
@@ -201,6 +210,8 @@ typedef struct { int kind; const char *a, *b; } op_t;
 int main(int argc, char **argv) {
     int do_format = 0, do_demo = 0, want_shell = 0;
     uint64_t size_mb = 100;
+    uint64_t part_start_lba = 0;
+    uint64_t part_lba_count = 0;
     op_t ops[MAX_OPS]; int nops = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -208,6 +219,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--demo"))   { do_demo = 1; do_format = 1; }
         else if (!strcmp(argv[i], "--shell"))  want_shell = 1;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) size_mb = strtoull(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--start-lba") && i + 1 < argc) part_start_lba = strtoull(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--lba-count") && i + 1 < argc) part_lba_count = strtoull(argv[++i], NULL, 10);
         else if ((!strcmp(argv[i], "--import") || !strcmp(argv[i], "--export")) && i + 2 < argc) {
             if (nops >= MAX_OPS) { puts("Cok fazla --import/--export"); return 1; }
             ops[nops].kind = !strcmp(argv[i], "--export");
@@ -226,22 +239,53 @@ int main(int argc, char **argv) {
     if (!f) {
         f = fopen(DISK_FILE, "wb+");
         if (!f) { puts("Disk dosyasi olusturulamadi"); return 1; }
-        SEEK64(f, (long long)(size_mb * 1024 * 1024 - 1), SEEK_SET);
+        if (fseek(f, (long)(size_mb * 1024 * 1024 - 1), SEEK_SET) != 0) {
+            puts("Disk dosyasi boyutlandirilamadi"); fclose(f); return 1;
+        }
         fputc(0, f); fflush(f);
         fresh = 1;
     }
-    SEEK64(f, 0, SEEK_END);
-    uint64_t bytes = (uint64_t)TELL64(f);
+    if (fseek(f, 0, SEEK_END) != 0) {
+        puts("Disk boyutu okunamadi"); fclose(f); return 1;
+    }
+    long raw_bytes = ftell(f);
+    if (raw_bytes <= 0) {
+        puts("Gecersiz disk boyutu"); fclose(f); return 1;
+    }
+    uint64_t bytes = (uint64_t)raw_bytes;
+    uint32_t hw_block_size = 512u;
+    uint64_t total_lba = bytes / hw_block_size;
 
-    atfs_dev dev = { host_read, host_write, bytes / ATFS_BLOCK_SIZE, f };
+    file_hw_t hw = {
+        .f = f,
+        .lba_count = total_lba,
+        .lba_size = hw_block_size
+    };
+
+    disk.hw_ctx = &hw;
+    disk.hw_total_lba = total_lba;
+    disk.hw_block_size = hw_block_size;
+    disk.part_start_lba = part_start_lba;
+    disk.part_lba_count = (part_lba_count > 0) ? part_lba_count : (total_lba - part_start_lba);
+    disk.hw_read = file_hw_read;
+    disk.hw_write = file_hw_write;
+    disk.hw_flush = file_hw_flush;
+
+    if (atfs_disk_init(&disk) != 0) {
+        puts("Disk/partition katmani baslatilamadi");
+        fclose(f);
+        return 1;
+    }
+
     atfs_set_clock(&fs, host_now);
 
     if (fresh || do_format) {
-        int r = atfs_format(&fs, &dev);
+        int r = atfs_format(&fs, &disk.dev);
         if (r) { printf("Format hatasi: %s\n", atfs_strerror(r)); fclose(f); return 1; }
+        (void)atfs_disk_flush(&disk);
         printf("[ATFS] %" PRIu64 " MB disk bicimlendirildi.\n", bytes / 1024 / 1024);
     }
-    int r = atfs_mount(&fs, &dev);
+    int r = atfs_mount(&fs, &disk.dev);
     if (r == ATFS_E_TCRC) {
         printf("UYARI: %s\n", atfs_strerror(r));
         puts("       Disk salt-okunur yuklendi. Onarmak icin: kabukta 'fsck /f' veya --fsck-fix");
@@ -253,7 +297,7 @@ int main(int argc, char **argv) {
 
     atfs_shell_init(&sh, &fs, out_write, out_clear);
 
-    if (do_demo) { demo(&dev); fclose(f); return 0; }
+    if (do_demo) { demo(&disk.dev); fclose(f); return 0; }
 
     int rc = 0;
     for (int i = 0; i < nops && !rc; i++) {
@@ -263,7 +307,7 @@ int main(int argc, char **argv) {
         default: run(ops[i].kind == 3 ? "fsck /f" : "fsck"); break;
         }
     }
-    if (nops && !want_shell) { fclose(f); return rc; }
+    if (nops && !want_shell) { (void)atfs_disk_flush(&disk); fclose(f); return rc; }
 
     puts("ATFS (Amazing Technology File System) - komutlari ogrenmek icin 'help' yaz, 'exit' veya 'quit' ile cik.\n");
     char line[256];
@@ -273,6 +317,7 @@ int main(int argc, char **argv) {
         if (!fgets(line, sizeof line, stdin)) break;
         atfs_shell_exec(&sh, line);
     }
+    (void)atfs_disk_flush(&disk);
     fclose(f);
     return rc;
 }

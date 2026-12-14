@@ -56,11 +56,11 @@ static uint32_t table_checksum(const atfs_t *fs) {
 }
 
 static int rd(atfs_t *fs, uint64_t lba, void *buf) {
-    if (lba >= fs->dev->block_count) return ATFS_E_IO;
+    if (!fs->dev || !fs->dev->read_block || lba >= fs->dev->block_count) return ATFS_E_IO;
     return fs->dev->read_block(fs->dev->ctx, lba, buf) ? ATFS_E_IO : ATFS_OK;
 }
 static int wr(atfs_t *fs, uint64_t lba, const void *buf) {
-    if (lba >= fs->dev->block_count) return ATFS_E_IO;
+    if (!fs->dev || !fs->dev->write_block || lba >= fs->dev->block_count) return ATFS_E_IO;
     return fs->dev->write_block(fs->dev->ctx, lba, buf) ? ATFS_E_IO : ATFS_OK;
 }
 
@@ -227,7 +227,9 @@ int atfs_lookup(atfs_t *fs, atfs_id cwd, const char *path, atfs_id *out) {
     if (!path || !out) return ATFS_E_INVAL;
     return walk(fs, cwd, path, 0, out, NULL, NULL);
 }
+
 int atfs_format(atfs_t *fs, atfs_dev *dev) {
+    if (!fs || !dev) return ATFS_E_INVAL;
     fs->dev = dev;
     fs->bm_idx = UINT64_MAX;
     fs->damaged = 0;
@@ -267,13 +269,16 @@ int atfs_format(atfs_t *fs, atfs_dev *dev) {
 }
 
 int atfs_mount(atfs_t *fs, atfs_dev *dev) {
+    if (!fs || !dev) return ATFS_E_INVAL;
     fs->dev = dev;
     fs->bm_idx = UINT64_MAX;
     fs->damaged = 0;
     int r = rd(fs, 0, fs->io);
     if (r) return r;
     a_memcpy(&fs->sb, fs->io, sizeof(fs->sb));
-    if (fs->sb.magic != ATFS_MAGIC || fs->sb.version != ATFS_VERSION ||
+    if (fs->sb.magic != ATFS_MAGIC ||
+        fs->sb.version < ATFS_VERSION_MIN ||
+        fs->sb.version > ATFS_VERSION_MAX ||
         fs->sb.block_size != ATFS_BLOCK_SIZE)
         return ATFS_E_FMT;
     if (sb_checksum(&fs->sb) != fs->sb.sb_crc) return ATFS_E_CRC;
@@ -303,6 +308,7 @@ int atfs_mount(atfs_t *fs, atfs_dev *dev) {
     }
     return fs->damaged ? ATFS_E_TCRC : ATFS_OK;
 }
+
 static int add_entry(atfs_t *fs, atfs_id parent, const char *name, size_t len,
                      int dir, const void *data, uint64_t size, atfs_id *out_id) {
     int r = writable(fs);
@@ -388,6 +394,7 @@ int atfs_read(atfs_t *fs, atfs_id cwd, const char *path, void *buf, uint64_t cap
     if (out_size) *out_size = done;
     return ATFS_OK;
 }
+
 static int swap_data(atfs_t *fs, atfs_id id, uint64_t ns, uint64_t n, uint64_t size) {
     ATFS_FileEntry *e = &fs->table[id];
     uint64_t old_start = e->start_block, old_n = e->block_count;
@@ -405,6 +412,7 @@ static int swap_data(atfs_t *fs, atfs_id id, uint64_t ns, uint64_t n, uint64_t s
     fs->sb.free_blocks = fs->sb.free_blocks + old_n - n;
     return commit(fs);
 }
+
 static int rewrite_file(atfs_t *fs, atfs_id id, const uint8_t *data, uint64_t size, int append) {
     ATFS_FileEntry *e = &fs->table[id];
     uint64_t old_size = append ? e->size : 0;
@@ -482,6 +490,7 @@ int atfs_write(atfs_t *fs, atfs_id cwd, const char *path, const void *data, uint
     if (e_dir(&fs->table[i])) return ATFS_E_ISDIR;
     return rewrite_file(fs, (atfs_id)i, data, size, append);
 }
+
 int atfs_delete(atfs_t *fs, atfs_id cwd, const char *path) {
     if (!path) return ATFS_E_INVAL;
     int r = writable(fs);
@@ -570,6 +579,7 @@ int atfs_rename(atfs_t *fs, atfs_id cwd, const char *from, const char *to) {
     if (r) return r;
     return commit(fs);
 }
+
 static int count_tree(atfs_t *fs, atfs_id id, uint32_t *entries, uint64_t *blocks, int depth) {
     if (depth > ATFS_MAX_DEPTH) return ATFS_E_INVAL;
     (*entries)++;
@@ -583,6 +593,7 @@ static int count_tree(atfs_t *fs, atfs_id id, uint32_t *entries, uint64_t *block
     }
     return ATFS_OK;
 }
+
 static int clone_blocks(atfs_t *fs, atfs_id dst, atfs_id src) {
     uint64_t n = fs->table[src].block_count, size = fs->table[src].size;
     uint64_t sstart = fs->table[src].start_block, ns = 0;
@@ -601,6 +612,7 @@ static int clone_blocks(atfs_t *fs, atfs_id dst, atfs_id src) {
     }
     return swap_data(fs, dst, ns, n, size);
 }
+
 static int copy_tree(atfs_t *fs, atfs_id src, atfs_id dst_parent, const char *name, size_t nlen,
                      int depth, atfs_id *out) {
     if (depth > ATFS_MAX_DEPTH) return ATFS_E_INVAL;
@@ -621,6 +633,7 @@ static int copy_tree(atfs_t *fs, atfs_id src, atfs_id dst_parent, const char *na
     }
     return ATFS_OK;
 }
+
 static void remove_tree(atfs_t *fs, atfs_id id) {
     for (int i = 0; i < ATFS_MAX_FILES; i++)
         if (e_used(&fs->table[i]) && fs->table[i].parent == id)
@@ -701,7 +714,9 @@ int atfs_copy(atfs_t *fs, atfs_id cwd, const char *src_path, const char *dst_pat
     if (r && newroot != ATFS_ROOT) remove_tree(fs, newroot);
     return r;
 }
+
 int atfs_list(atfs_t *fs, atfs_id dir, atfs_list_cb cb, void *user) {
+    if (!fs || !cb) return 0;
     int count = 0;
     for (int i = 0; i < ATFS_MAX_FILES; i++)
         if (e_used(&fs->table[i]) && fs->table[i].parent == dir) {
@@ -712,7 +727,7 @@ int atfs_list(atfs_t *fs, atfs_id dir, atfs_list_cb cb, void *user) {
 }
 
 int atfs_getpath(atfs_t *fs, atfs_id id, char *buf, size_t cap) {
-    if (cap < 2) return ATFS_E_INVAL;
+    if (!buf || cap < 2) return ATFS_E_INVAL;
     if (id == ATFS_ROOT) { buf[0] = '/'; buf[1] = 0; return ATFS_OK; }
 
     size_t pos = cap - 1;
@@ -732,12 +747,14 @@ int atfs_getpath(atfs_t *fs, atfs_id id, char *buf, size_t cap) {
     for (size_t i = 0; i < n; i++) buf[i] = buf[pos + i];
     return ATFS_OK;
 }
+
 static size_t u2s(uint32_t v, char *out) {
     char t[11]; size_t n = 0, k = 0;
     do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v);
     while (n) out[k++] = t[--n];
     return k;
 }
+
 static void ensure_unique(atfs_t *fs, atfs_id id) {
     ATFS_FileEntry *e = &fs->table[id];
     size_t len = name_len(e->name);
