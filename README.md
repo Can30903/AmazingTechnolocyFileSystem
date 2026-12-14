@@ -1,4 +1,4 @@
-# ATFS 1.0 (Amazing Technology File System)
+# ATFS 1.1 (Amazing Technology File System)
 
 [English](#english) | [Türkçe](#türkçe)
 
@@ -10,6 +10,8 @@
 **ATFS** is a lightweight file system written from scratch in C, featuring its own block allocator, CRC32 integrity verification, a built-in `fsck` repair tool, and an interactive command-line shell.
 
 Developed by **Can Zone Studios**
+
+**WARNING:** Do not test or run write/format operations directly on real physical disks or live partitions. Always use a virtual disk image **(virtual_disk.img)** or QEMU test images to avoid accidental data loss.
 
 ### Features
 
@@ -66,6 +68,8 @@ This project is dual-licensed under your choice of either the **MIT License** or
 **ATFS**, C dilinde sıfırdan geliştirilmiş; kendi blok yöneticisine, CRC32 bütünlük doğrulamasına, `fsck` disk onarım aracına ve interaktif komut satırı kabuğuna (shell) sahip hafif bir dosya sistemidir.
 
 Geliştirici: **Can Zone Studios**
+
+**UYARI:** Gerçek fiziksel disklerde veya aktif partition'larda doğrudan deneme yapmayın. Olası veri kaybını önlemek için yalnızca sanal disk imajı **(virtual_disk.img)** veya QEMU test imajları kullanın.
 
 ### Özellikler
 
